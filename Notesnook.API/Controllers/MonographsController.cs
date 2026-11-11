@@ -92,22 +92,25 @@ namespace Notesnook.API.Controllers
             return FindMonographAsync(userId, new Monograph { ItemId = itemId });
         }
 
-        private async Task<Monograph> FindMonographAsync(string itemId)
+        private static FindOptions<Monograph> FindOne(bool withContent, SortDefinition<Monograph>? sort = null)
+        {
+            var options = new FindOptions<Monograph> { Sort = sort, Limit = 1 };
+            if (!withContent) options.Projection = Builders<Monograph>.Projection.Exclude(m => m.CompressedContent);
+            return options;
+        }
+
+        private async Task<Monograph> FindMonographAsync(string itemId, bool withContent = true)
         {
             // ItemIds aren't unique across users: a live copy, then the first published, so a later copy can't take over a link
-            var oldestFirst = new FindOptions<Monograph> { Sort = Builders<Monograph>.Sort.Ascending("_id"), Limit = 1 };
+            var oldestFirst = FindOne(withContent, Builders<Monograph>.Sort.Ascending("_id"));
             var live = Builders<Monograph>.Filter.And(CreateMonographFilter(itemId), Builders<Monograph>.Filter.Ne(m => m.Deleted, true));
             var result = await (await monographs.Collection.FindAsync(live, oldestFirst)).FirstOrDefaultAsync();
             return result ?? await (await monographs.Collection.FindAsync(CreateMonographFilter(itemId), oldestFirst)).FirstOrDefaultAsync();
         }
 
-        private async Task<Monograph> FindMonographBySlugAsync(string slug)
+        private async Task<Monograph> FindMonographBySlugAsync(string slug, bool withContent = true)
         {
-            var result = await monographs.Collection.FindAsync(
-                Builders<Monograph>.Filter.Eq("Slug", slug), new FindOptions<Monograph>
-                {
-                    Limit = 1
-                });
+            var result = await monographs.Collection.FindAsync(Builders<Monograph>.Filter.Eq("Slug", slug), FindOne(withContent));
             return await result.FirstOrDefaultAsync();
         }
 
@@ -254,9 +257,9 @@ namespace Notesnook.API.Controllers
 
         [HttpGet("{id}")]
         [AllowAnonymous]
-        public async Task<IActionResult> GetMonographAsync([FromRoute] string id)
+        public async Task<IActionResult> GetMonographAsync([FromRoute] string id, [FromQuery] bool content = true)
         {
-            var monograph = await FindMonographAsync(id);
+            var monograph = await FindMonographAsync(id, content);
             if (monograph == null || monograph.Deleted)
             {
                 return NotFound(new
@@ -266,7 +269,14 @@ namespace Notesnook.API.Controllers
                 });
             }
 
-            return Ok(await ProcessMonographAsync(monograph));
+            return Ok(await ProcessMonographAsync(monograph, content));
+        }
+
+        [HttpGet("{id}/content")]
+        [AllowAnonymous]
+        public async Task<IActionResult> GetMonographContentAsync([FromRoute] string id)
+        {
+            return await CompressedContentAsync(await FindMonographAsync(id));
         }
 
         [HttpGet("{id}/view")]
@@ -298,9 +308,9 @@ namespace Notesnook.API.Controllers
 
         [HttpGet("v2/{slug}")]
         [AllowAnonymous]
-        public async Task<IActionResult> GetMonographBySlugAsync([FromRoute] string slug)
+        public async Task<IActionResult> GetMonographBySlugAsync([FromRoute] string slug, [FromQuery] bool content = true)
         {
-            var monograph = await FindMonographBySlugAsync(slug);
+            var monograph = await FindMonographBySlugAsync(slug, content);
             if (monograph == null || monograph.Deleted)
             {
                 return NotFound(new
@@ -310,7 +320,32 @@ namespace Notesnook.API.Controllers
                 });
             }
 
-            return Ok(await ProcessMonographAsync(monograph));
+            return Ok(await ProcessMonographAsync(monograph, content));
+        }
+
+        [HttpGet("v2/{slug}/content")]
+        [AllowAnonymous]
+        public async Task<IActionResult> GetMonographContentBySlugAsync([FromRoute] string slug)
+        {
+            return await CompressedContentAsync(await FindMonographBySlugAsync(slug));
+        }
+
+        // sent compressed so clients can stream it, without a second layer of JSON escaping
+        private async Task<IActionResult> CompressedContentAsync(Monograph? monograph)
+        {
+            if (monograph == null || monograph.Deleted || monograph.EncryptedContent != null || monograph.CompressedContent == null)
+            {
+                return NotFound(new
+                {
+                    error = "invalid_id",
+                    error_description = $"No such monograph found."
+                });
+            }
+
+            await EnsureSanitizedAsync(monograph);
+            Response.Headers.XContentTypeOptions = "nosniff";
+            Response.Headers.CacheControl = "no-store";
+            return File(monograph.CompressedContent!, "application/octet-stream");
         }
 
         [HttpGet("{id}/analytics")]
@@ -464,28 +499,32 @@ namespace Notesnook.API.Controllers
             }
         }
 
-        private async Task<Monograph> ProcessMonographAsync(Monograph monograph)
+        private async Task<Monograph> ProcessMonographAsync(Monograph monograph, bool withContent = true)
         {
-
-            if (monograph.EncryptedContent == null)
+            if (withContent && monograph.EncryptedContent == null)
             {
-                var isContentUnsanitized = monograph.ContentSanitizationLevel == ContentSanitizationLevel.Partial || monograph.ContentSanitizationLevel == ContentSanitizationLevel.Unknown;
-                if (!Constants.IS_SELF_HOSTED && isContentUnsanitized && serviceAccessor.UserSubscriptionService != null && !await serviceAccessor.UserSubscriptionService.IsUserSubscribedAsync(Clients.Notesnook.Id, monograph.UserId!))
-                {
-                    var cleaned = await SanitizeContentAsync(monograph.CompressedContent?.DecompressBrotli(), ContentSanitizationLevel.Full);
-                    monograph.CompressedContent = cleaned.CompressBrotli();
-                    await monographs.Collection.UpdateOneAsync(
-                        CreateMonographFilter(monograph.UserId!, monograph),
-                        Builders<Monograph>.Update
-                            .Set(m => m.CompressedContent, monograph.CompressedContent)
-                            .Set(m => m.ContentSanitizationLevel, ContentSanitizationLevel.Full)
-                    );
-                }
+                await EnsureSanitizedAsync(monograph);
                 monograph.Content = monograph.CompressedContent?.DecompressBrotli();
             }
 
             monograph.ItemId ??= monograph.Id;
             return monograph;
+        }
+
+        private async Task EnsureSanitizedAsync(Monograph monograph)
+        {
+            var isContentUnsanitized = monograph.ContentSanitizationLevel == ContentSanitizationLevel.Partial || monograph.ContentSanitizationLevel == ContentSanitizationLevel.Unknown;
+            if (!Constants.IS_SELF_HOSTED && isContentUnsanitized && serviceAccessor.UserSubscriptionService != null && !await serviceAccessor.UserSubscriptionService.IsUserSubscribedAsync(Clients.Notesnook.Id, monograph.UserId!))
+            {
+                var cleaned = await SanitizeContentAsync(monograph.CompressedContent?.DecompressBrotli(), ContentSanitizationLevel.Full);
+                monograph.CompressedContent = cleaned.CompressBrotli();
+                await monographs.Collection.UpdateOneAsync(
+                    CreateMonographFilter(monograph.UserId!, monograph),
+                    Builders<Monograph>.Update
+                        .Set(m => m.CompressedContent, monograph.CompressedContent)
+                        .Set(m => m.ContentSanitizationLevel, ContentSanitizationLevel.Full)
+                );
+            }
         }
 
         private async Task<string> SanitizeContentAsync(string? content, ContentSanitizationLevel level)
