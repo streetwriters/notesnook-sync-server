@@ -28,7 +28,7 @@ namespace Streetwriters.Identity.OpenIddictEngine
 {
     /// <summary>Sessions as OpenIddict keeps them: an authorization per session, holding all of its tokens.</summary>
     /// <remarks>Sessions IdentityServer4 started are ended where it stored them, as it ended them.</remarks>
-    public class OpenIddictSessionStore(IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, IOpenIddictApplicationManager applications, TokenRecords records, LegacyGrants legacyGrants, RollbackBridge bridge) : ISessionStore
+    public class OpenIddictSessionStore(IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, IOpenIddictApplicationManager applications, TokenRecords records, LegacyGrants legacyGrants) : ISessionStore
     {
         public async Task EndSessionAsync(string clientId, string subjectId, string jti)
         {
@@ -48,11 +48,10 @@ namespace Streetwriters.Identity.OpenIddictEngine
             await RevokeTokenAsync(record.TokenId);
         }
 
-        /// <summary>Revokes one token, and removes its copy for IdentityServer4.</summary>
+        /// <summary>Revokes one token.</summary>
         public async Task RevokeTokenAsync(string tokenId)
         {
             if (await tokens.FindByIdAsync(tokenId) is object token) await tokens.TryRevokeAsync(token);
-            await bridge.RemoveAsync([(await records.FindAsync(tokenId))?.BridgeKey]);
         }
 
         public async Task<List<string>> EndSessionsAsync(string clientId, string subjectId, string? exceptJti, string? exceptRefreshToken)
@@ -96,7 +95,6 @@ namespace Streetwriters.Identity.OpenIddictEngine
                 if (await authorizations.FindByIdAsync(id) is object authorization) await authorizations.TryRevokeAsync(authorization);
             }
             var revoked = await records.FindByAuthorizationsAsync(authorizationIds);
-            await bridge.RemoveAsync(revoked.Select((r) => r.BridgeKey));
             // a session that was refreshed from a legacy one ends that one too
             foreach (var key in revoked.Select((r) => LegacyGrants.LineageKey(r.Replaced)).OfType<string>())
                 await legacyGrants.RemoveAsync(key);

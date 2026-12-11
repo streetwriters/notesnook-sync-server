@@ -31,6 +31,8 @@ namespace Streetwriters.Identity.OpenIddictEngine
     /// servers identify an access token by, the key the other servers cache its introspection under, and
     /// the refresh token each refresh token replaced.
     /// </summary>
+    // records written before the rollback bridge was removed still carry BridgeKey
+    [BsonIgnoreExtraElements]
     public class TokenRecord
     {
         [BsonId] public required string TokenId { get; set; }
@@ -40,8 +42,6 @@ namespace Streetwriters.Identity.OpenIddictEngine
         public string? Jti { get; set; }
         public string? CacheKey { get; set; }
         public string? Replaced { get; set; }
-        /// <summary>The key of the token's copy in IdentityServer4's grants (see RollbackBridge).</summary>
-        public string? BridgeKey { get; set; }
         public DateTime ExpiresAt { get; set; }
     }
 

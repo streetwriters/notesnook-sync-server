@@ -65,6 +65,20 @@ public sealed class TokenStorageTests(OpenIddictHost host) : IdentityTestBase(ho
     }
 
     [Fact]
+    public async Task Sessions_recorded_with_a_bridge_key_still_refresh_and_end()
+    {
+        var email = NewEmail();
+        var subject = (await SignupAsync(email)).UserId;
+        var (_, refresh) = await LoginAsync(email);
+        await host.Database.GetCollection<BsonDocument>("openiddict.token_records")
+            .UpdateManyAsync(new BsonDocument("Subject", subject), new BsonDocument("$set", new BsonDocument("BridgeKey", "key")));
+
+        var (access, _) = await TokensAsync(await RefreshAsync(refresh));
+        Assert.Equal(HttpStatusCode.OK, (await AccountAsync(HttpMethod.Post, "/account/sessions/clear?all=true", access)).StatusCode);
+        Assert.False(await IsActiveAsync(access));
+    }
+
+    [Fact]
     public async Task Sessions_left_alone_until_they_expire_are_kept()
     {
         var email = NewEmail();

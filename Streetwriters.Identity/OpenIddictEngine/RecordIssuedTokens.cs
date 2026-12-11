@@ -27,8 +27,7 @@ using static OpenIddict.Server.OpenIddictServerEvents;
 namespace Streetwriters.Identity.OpenIddictEngine
 {
     /// <summary>Keeps a <see cref="TokenRecord"/> of the tokens of every session OpenIddict starts or refreshes.</summary>
-    /// <remarks>Also copies the tokens for IdentityServer4 (see <see cref="RollbackBridge"/>).</remarks>
-    public class RecordIssuedTokens(TokenRecords records, RollbackBridge bridge) : IOpenIddictServerHandler<ProcessSignInContext>
+    public class RecordIssuedTokens(TokenRecords records) : IOpenIddictServerHandler<ProcessSignInContext>
     {
         /// <summary>The sign-in property holding the id of the refresh token being replaced.</summary>
         public const string ReplacedTokenProperty = "replaced_token";
@@ -57,7 +56,6 @@ namespace Streetwriters.Identity.OpenIddictEngine
                     AuthorizationId = context.AccessTokenPrincipal.GetAuthorizationId(),
                     Jti = jti,
                     CacheKey = (context.AccessToken + ":reference_token").Sha256(),
-                    BridgeKey = await bridge.CopyAccessTokenAsync(context.AccessToken, context.AccessTokenPrincipal, jti),
                     ExpiresAt = ExpirationOf(context.AccessTokenPrincipal),
                 });
             }
@@ -65,7 +63,6 @@ namespace Streetwriters.Identity.OpenIddictEngine
             if (context.RefreshToken != null && context.RefreshTokenPrincipal?.GetTokenId() is string refreshTokenId)
             {
                 var replaced = context.Properties.TryGetValue(ReplacedTokenProperty, out var value) ? value as string : null;
-                var replacedKey = replaced == null ? null : LegacyGrants.LineageKey(replaced) ?? (await records.FindAsync(replaced))?.BridgeKey;
                 await records.AddAsync(new TokenRecord
                 {
                     TokenId = refreshTokenId,
@@ -73,7 +70,6 @@ namespace Streetwriters.Identity.OpenIddictEngine
                     Subject = subject,
                     AuthorizationId = context.RefreshTokenPrincipal.GetAuthorizationId(),
                     Replaced = replaced,
-                    BridgeKey = await bridge.CopyRefreshTokenAsync(context.RefreshToken, context.RefreshTokenPrincipal, context.AccessTokenPrincipal ?? context.RefreshTokenPrincipal, jti, replacedKey),
                     ExpiresAt = ExpirationOf(context.RefreshTokenPrincipal),
                 });
             }

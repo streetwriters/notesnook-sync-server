@@ -164,7 +164,6 @@ namespace Streetwriters.Identity.OpenIddictEngine
             services.AddHostedService<TokenPruning>();
             services.AddSingleton((_) => new TokenRecords(database));
             services.AddSingleton((services) => new LegacyGrants(database, services.GetRequiredService<TimeProvider>()));
-            services.AddSingleton((_) => new RollbackBridge(database));
             services.AddDataProtection()
                 .SetApplicationName("Streetwriters.Identity")
                 .AddKeyManagementOptions((options) =>
