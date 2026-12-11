@@ -74,6 +74,14 @@ public class MonographsControllerTests(TestDatabase db) : IClassFixture<TestData
     }
 
     [Fact]
+    public void Legacy_clients_cant_publish()
+    {
+        var result = Assert.IsType<BadRequestObjectResult>(Controller().Publish());
+
+        Assert.Contains("update Notesnook", JsonSerializer.Serialize(result.Value));
+    }
+
+    [Fact]
     public async Task Content_isnt_served_for_missing_deleted_or_encrypted_monographs()
     {
         var deleted = await PublishAsync(m => m.Deleted = true);

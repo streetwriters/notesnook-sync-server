@@ -127,35 +127,13 @@ namespace Notesnook.API.Controllers
             throw new Exception("Failed to generate unique slug");
         }
 
+        // v1 took the slug from the client, and its clients are long out of date
         [HttpPost]
-        public async Task<IActionResult> PublishAsync([FromQuery] string? deviceId, [FromBody] Monograph monograph)
+        public IActionResult Publish() => BadRequest(new
         {
-            var userId = this.User.GetUserId();
-            var jti = this.User.FindFirstValue("jti");
-
-            var existingMonograph = await FindMonographAsync(userId, monograph);
-            if (existingMonograph != null && !existingMonograph.Deleted) return await UpdateAsync(deviceId, monograph);
-
-            monograph = await CreateMonographAsync(monograph, userId);
-            if (existingMonograph != null)
-            {
-                monograph.Id = existingMonograph.Id;
-            }
-
-            await monographs.Collection.ReplaceOneAsync(
-                CreateMonographFilter(userId, monograph),
-                monograph,
-                new ReplaceOptions { IsUpsert = true }
-            );
-
-            await MarkMonographForSyncAsync(userId, monograph.ItemId ?? monograph.Id, deviceId, jti);
-
-            return Ok(new
-            {
-                id = monograph.ItemId,
-                datePublished = monograph.DatePublished,
-            });
-        }
+            error = "unsupported_client",
+            error_description = "Please update Notesnook to the latest version to publish notes."
+        });
 
         [HttpPost("v2")]
         public async Task<IActionResult> PublishV2Async([FromQuery] string? deviceId, [FromBody] Monograph monograph)
