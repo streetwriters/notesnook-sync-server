@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using Notesnook.API.Helpers;
 using Notesnook.API.Hubs;
 using Notesnook.API.Models;
 using Notesnook.API.Services;
@@ -178,6 +179,19 @@ public class PushedSyncItemTests(TestDatabase db) : IClassFixture<TestDatabase>
         var error = Assert.Throws<Exception>(() => scope.Repositories.Notes.UpsertMany([item], Guid.NewGuid().ToString("N")));
 
         Assert.StartsWith("Corrupted item", error.Message);
+        Assert.True(await scope.Unit.Commit());
+    }
+
+    [Fact]
+    public async Task A_cipher_over_the_limit_is_rejected_by_its_stored_size()
+    {
+        var scope = db.CreateScope();
+        // a reported Length under the limit whose base64 cipher is over it, as in the 16.8 MB push that hit MaxDocumentSize
+        using var item = TestItems.Pushed(Item((i) => { i.Cipher = new string('a', SyncItemValidator.MaxCipherBytes + 4); i.Length = SyncItemValidator.MaxCipherBytes * 3 / 4; }));
+
+        var error = Assert.Throws<HubException>(() => scope.Repositories.Notes.UpsertMany([item], Guid.NewGuid().ToString("N")));
+
+        Assert.Contains("too large", error.Message);
         Assert.True(await scope.Unit.Commit());
     }
 
