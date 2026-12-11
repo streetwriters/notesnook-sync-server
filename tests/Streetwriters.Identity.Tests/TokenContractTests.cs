@@ -819,9 +819,10 @@ public abstract class TokenContractTests(IdentityHost host) : IdentityTestBase(h
         {
             ["refresh"] = (int)(await RefreshAsync(refresh)).StatusCode,
             ["access_active"] = await IsActiveAsync(access),
-            ["other_access_active"] = await IsActiveAsync(otherAccess),
             ["other_refresh"] = (int)(await RefreshAsync(otherRefresh)).StatusCode,
         });
+        // IdentityServer4 revoked every session's access tokens; OpenIddict only the revoked session's
+        Assert.Equal(host.IsOpenIddict, await IsActiveAsync(otherAccess));
     }
 
     [Fact]

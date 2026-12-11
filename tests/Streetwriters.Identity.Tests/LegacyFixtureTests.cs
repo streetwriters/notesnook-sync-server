@@ -343,9 +343,9 @@ public abstract class LegacyFixtureTests(IdentityHost host) : IdentityTestBase(h
         }));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(400, await RefreshStatusAsync(fixture, "two_devices"));
-        // as with IdentityServer4, all of the user's access tokens go, but not their other refresh tokens
+        // IdentityServer4 revoked all of the user's access tokens; OpenIddict only the revoked session's
         Assert.False(await IsActiveAsync(Get(fixture, "two_devices", "access_token")));
-        Assert.False(await IsActiveAsync(Get(fixture, "two_devices", "other_access")));
+        Assert.Equal(host.IsOpenIddict, await IsActiveAsync(Get(fixture, "two_devices", "other_access")));
         Assert.Equal(200, await RefreshStatusAsync(fixture, "two_devices", "other_refresh"));
     }
 

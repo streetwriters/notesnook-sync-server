@@ -120,10 +120,6 @@ namespace Streetwriters.Identity.Legacy
             return removed;
         }
 
-        /// <summary>Removes the user's access tokens on the client, as IdentityServer4 did when a refresh token was revoked.</summary>
-        public Task RemoveAccessTokensAsync(string subjectId, string clientId) =>
-            Grants.DeleteManyAsync(Builders<BsonDocument>.Filter.And(SubjectAndClient(subjectId, clientId), Builders<BsonDocument>.Filter.Eq("Type", ReferenceTokenType)));
-
         public async Task<List<string>> RemoveAllAsync(string subjectId)
         {
             var filter = new BsonDocument("SubjectId", subjectId);

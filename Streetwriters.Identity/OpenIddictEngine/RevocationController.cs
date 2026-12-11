@@ -17,6 +17,7 @@ You should have received a copy of the Affero GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using OpenIddict.Abstractions;
@@ -45,7 +46,9 @@ namespace Streetwriters.Identity.OpenIddictEngine
             {
                 if (await legacyGrants.FindAsync(token, LegacyGrants.RefreshTokenType) is { } refreshToken)
                 {
-                    await RevokeAccessTokensAsync(refreshToken.SubjectId, refreshToken.ClientId);
+                    // the jti of the access token issued with it is the only link IdentityServer4 kept to its session
+                    if (refreshToken.Claims.FirstOrDefault((c) => c.Type == Claims.JwtId)?.Value is string jti)
+                        await legacyGrants.RemoveByJtiAsync(refreshToken.SubjectId, refreshToken.ClientId, jti);
                     await legacyGrants.RemoveAsync(refreshToken.Key);
                 }
                 else if (await legacyGrants.FindAsync(token, LegacyGrants.ReferenceTokenType) is { } accessToken)
@@ -58,19 +61,16 @@ namespace Streetwriters.Identity.OpenIddictEngine
             var entry = await tokens.FindByReferenceIdAsync(token);
             if (entry == null) return Ok();
 
-            if (await tokens.HasTypeAsync(entry, TokenTypeIdentifiers.RefreshToken) && await tokens.GetSubjectAsync(entry) is string subject)
-                await RevokeAccessTokensAsync(subject, clientId!);
+            // only this session's access tokens: revoking every device's broke their in-flight requests on logout
+            if (await tokens.HasTypeAsync(entry, TokenTypeIdentifiers.RefreshToken) && await tokens.GetAuthorizationIdAsync(entry) is string authorizationId)
+            {
+                await foreach (var other in tokens.FindByAuthorizationIdAsync(authorizationId))
+                {
+                    if (await tokens.HasTypeAsync(other, TokenTypeIdentifiers.AccessToken)) await tokens.TryRevokeAsync(other);
+                }
+            }
             if (await tokens.GetIdAsync(entry) is string id) await sessions.RevokeTokenAsync(id);
             return Ok();
-        }
-
-        private async Task RevokeAccessTokensAsync(string subject, string clientId)
-        {
-            await foreach (var other in tokens.FindBySubjectAsync(subject))
-            {
-                if (await tokens.HasTypeAsync(other, TokenTypeIdentifiers.AccessToken)) await tokens.TryRevokeAsync(other);
-            }
-            await legacyGrants.RemoveAccessTokensAsync(subject, clientId);
         }
     }
 }
