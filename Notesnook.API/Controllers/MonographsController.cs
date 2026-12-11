@@ -22,7 +22,6 @@ using System.Linq;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
-using AngleSharp;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -31,6 +30,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using NanoidDotNet;
 using Notesnook.API.Extensions;
+using Notesnook.API.Helpers;
 using Notesnook.API.Models;
 using Notesnook.API.Services;
 using Streetwriters.Common;
@@ -428,19 +428,6 @@ namespace Notesnook.API.Controllers
             await syncDeviceService.AddIdsToAllDevicesAsync(userId, [new(monographId, "monograph")]);
         }
 
-        // (selector, url-bearing attribute) pairs to inspect
-        private static readonly (string Selector, string Attribute)[] urlElements =
-        [
-            ("a", "href"),
-            ("img", "src"),
-            ("iframe", "src"),
-            ("embed", "src"),
-            ("object", "data"),
-            ("source", "src"),
-            ("video", "src"),
-            ("audio", "src"),
-        ];
-
         private async Task<Monograph> CreateMonographAsync(Monograph monograph, string userId)
         {
             if (monograph.EncryptedContent == null)
@@ -532,42 +519,7 @@ namespace Notesnook.API.Controllers
             if (string.IsNullOrEmpty(content)) return string.Empty;
             if (Constants.IS_SELF_HOSTED) return content;
             var json = JsonSerializer.Deserialize<MonographContent>(content) ?? throw new ClientException("Invalid monograph content.");
-            var html = json.Data;
-
-            if (level == ContentSanitizationLevel.Partial)
-            {
-                var config = Configuration.Default.WithDefaultLoader();
-                var context = BrowsingContext.New(config);
-                var document = await context.OpenAsync(r => r.Content(html));
-
-                foreach (var (selector, attribute) in urlElements)
-                {
-                    foreach (var element in document.QuerySelectorAll(selector))
-                    {
-                        var url = element.GetAttribute(attribute);
-                        if (string.IsNullOrEmpty(url)) continue;
-                        if (!await analyzer.IsURLSafeAsync(url))
-                        {
-                            logger.LogInformation("Malicious URL detected in <{Selector} {Attribute}>: {Url}", selector, attribute, url);
-                            element.RemoveAttribute(attribute);
-                        }
-                    }
-                }
-
-                html = document.ToHtml();
-            }
-            else if (level == ContentSanitizationLevel.Full)
-            {
-                var config = Configuration.Default.WithDefaultLoader();
-                var context = BrowsingContext.New(config);
-                var document = await context.OpenAsync(r => r.Content(html));
-                foreach (var element in document.QuerySelectorAll("a,iframe,img,object,svg,button,link"))
-                {
-                    foreach (var attr in element.Attributes.ToList())
-                        element.RemoveAttribute(attr.Name);
-                }
-                html = document.ToHtml();
-            }
+            var html = await MonographSanitizer.SanitizeAsync(json.Data, level, analyzer, logger);
 
             return JsonSerializer.Serialize<MonographContent>(new MonographContent
             {
